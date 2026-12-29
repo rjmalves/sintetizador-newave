@@ -9,6 +9,7 @@ import app.domain.commands as commands
 import app.services.handlers as handlers
 from app.services.unitofwork import factory
 from app.utils.log import Log
+from app.utils.parallel import prepare_multiprocessing_tempdir
 
 
 @click.group()
@@ -17,7 +18,7 @@ def app() -> None:
     Aplicação para realizar a síntese de informações em
     um modelo unificado de dados para o NEWAVE.
     """
-    pass
+    prepare_multiprocessing_tempdir()
 
 
 @click.command("sistema")

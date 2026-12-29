@@ -8,12 +8,80 @@ dies abruptly.
 
 import os
 import resource
+import subprocess
+import sys
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
 from app.utils import parallel
 from app.utils.parallel import executor_scope, raise_soft_nproc_limit
+
+
+@pytest.mark.parametrize("path_bytes", [107, 108])
+def test_socket_limit_counts_bytes_and_restores_tempdir(
+    monkeypatch, path_bytes
+):
+    suffix = "/pymp-XXXXXXXX/listener-XXXXXXXX"
+    prefix = "/tmp/" + "例" * 10
+    job_dir = prefix + "x" * (path_bytes - len(os.fsencode(prefix + suffix)))
+    monkeypatch.setattr(parallel._platform, "system", lambda: "Linux")
+    monkeypatch.setattr(tempfile, "tempdir", job_dir)
+
+    def fail_creation():
+        assert tempfile.gettempdir() == "/tmp"
+        raise PermissionError("cannot create socket directory")
+
+    monkeypatch.setattr(parallel._mp_util, "get_temp_dir", fail_creation)
+    if path_bytes == 108:
+        with pytest.raises(PermissionError):
+            parallel.prepare_multiprocessing_tempdir()
+    else:
+        parallel.prepare_multiprocessing_tempdir()
+    assert tempfile.gettempdir() == job_dir
+
+
+def _probe_cli_sockets() -> None:
+    from multiprocessing import Manager
+
+    from app.app import app
+
+    @app.command()
+    def probe() -> None:
+        with Manager() as manager:
+            queue = manager.Queue()
+            with executor_scope(1) as pool:
+                pool.submit(queue.put, "ready").result(timeout=20)
+                assert queue.get(timeout=5) == "ready"
+            print(Path(manager.address).parent)
+
+    job_dir = Path(os.environ["TMPDIR"])
+    assert Path(tempfile.gettempdir()) == job_dir
+    app(["probe"], standalone_mode=False)
+    assert Path(os.environ["TMPDIR"]) == job_dir
+    with tempfile.NamedTemporaryFile() as f:
+        assert Path(f.name).parent == job_dir
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux AF_UNIX limit")
+def test_long_tmpdir_allows_logging_from_a_pool_worker(tmp_path):
+    """Use a fresh process: conftest's Manager has already cached its tempdir."""
+    job_dir = tmp_path / ("job-" * 25)
+    job_dir.mkdir()
+    probe = f"from {__name__} import _probe_cli_sockets; _probe_cli_sockets()"
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        env={**os.environ, "TMPDIR": str(job_dir)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    # multiprocessing's normal finalizer should still own the directory.
+    assert not Path(result.stdout.strip()).exists()
+
 
 # module-level helpers so they are importable by forkserver/spawn workers
 

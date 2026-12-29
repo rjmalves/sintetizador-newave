@@ -27,9 +27,11 @@ import logging as _logging
 import multiprocessing as _mp
 import os as _os
 import platform as _platform
+import tempfile as _tempfile
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
+from multiprocessing import util as _mp_util
 from typing import Generator, Optional, Tuple
 
 try:  # not available on Windows
@@ -203,6 +205,32 @@ def _resolve_max_workers(requested: int) -> int:
         resolved = budget
 
     return resolved
+
+
+def prepare_multiprocessing_tempdir() -> None:
+    """Keep Linux manager and forkserver sockets within sun_path.
+
+    Call once at CLI startup, before other threads or processes are started.
+    Batch schedulers may set TMPDIR to a long per-job directory. Python
+    3.11/3.12 append the path below without checking the socket limit.
+    """
+    if _platform.system() != "Linux":
+        return
+    socket_path = _os.path.join(
+        _tempfile.gettempdir(), "pymp-XXXXXXXX", "listener-XXXXXXXX"
+    )
+    # Linux allows 108 bytes including the terminating NUL.
+    if len(_os.fsencode(socket_path)) < 108:
+        return
+
+    # Let multiprocessing create, cache and clean up its own private
+    # directory. Keep TMPDIR and all ordinary temporary files in the job.
+    previous = _tempfile.tempdir
+    try:
+        _tempfile.tempdir = "/tmp"
+        _mp_util.get_temp_dir()
+    finally:
+        _tempfile.tempdir = previous
 
 
 def create_executor(max_workers: int) -> ProcessPoolExecutor:
