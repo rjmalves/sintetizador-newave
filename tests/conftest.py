@@ -14,6 +14,8 @@ except RuntimeError:
 
 from multiprocessing import Manager  # noqa: E402
 
+from app.utils.parallel import prepare_multiprocessing_tempdir  # noqa: E402
+
 DECK_TEST_DIR = "./tests/mocks/arquivos"
 
 # Set env vars at module level so they are inherited by spawn/forkserver
@@ -24,6 +26,7 @@ os.environ.setdefault("APP_INSTALLDIR", _BASEDIR)
 os.environ.setdefault("APP_BASEDIR", _BASEDIR)
 os.environ.setdefault("FORMATO_SINTESE", "TEST")
 
+prepare_multiprocessing_tempdir()
 m = Manager()
 q = m.Queue(-1)
 
